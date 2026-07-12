@@ -54,6 +54,10 @@ Notification
 - **Course progress %** = completed lectures / totalLectures (Course).
 - **Assignment score** = sum(Submission.score) / count over group's assignments; also exposed per-assignment.
 
+## Bootstrap
+There's no public UI to create an admin (the landing page only offers student/teacher/parent).
+Run `npm run seed:admin` once (reads `ADMIN_EMAIL`/`ADMIN_PASSWORD` from `.env`) to create the first admin account.
+
 ## Role-based access (middleware/role.middleware.js)
 - `admin` — full CRUD on Students/Teachers/Courses/Groups, read-only attendance analytics across everything.
 - `teacher` — CRUD only within own `groupIds`/`courseIds` (ownership check in controller).
@@ -64,7 +68,7 @@ Notification
 
 ```
 POST   /api/auth/login
-POST   /api/auth/register            admin only
+POST   /api/auth/register            public — role must be student|teacher|parent
 GET    /api/auth/me                  any authenticated
 
 GET    /api/admin/dashboard          admin

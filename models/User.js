@@ -10,6 +10,8 @@ const userSchema = new mongoose.Schema(
     phone: String,
     password: { type: String, required: true },
     avatarUrl: String,
+    region: String,
+    birthDate: Date,
 
     // student-only
     age: Number,
