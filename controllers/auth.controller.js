@@ -2,15 +2,26 @@ const User = require("../models/User");
 const generateToken = require("../utils/generateToken");
 const asyncHandler = require("../utils/asyncHandler");
 
-// admin only — creates student/teacher/parent/admin accounts
+const SELF_REGISTERABLE_ROLES = ["student", "teacher", "parent"];
+
+// public signup from the landing page — admin accounts are seeded separately (see scripts/seedAdmin.js)
 const register = asyncHandler(async (req, res) => {
-  const { email } = req.body;
+  const { email, role } = req.body;
+
+  if (!SELF_REGISTERABLE_ROLES.includes(role)) {
+    return res.status(400).json({ message: "Invalid role" });
+  }
 
   const exists = await User.findOne({ email });
   if (exists) return res.status(409).json({ message: "Email already in use" });
 
-  const user = await User.create(req.body);
-  res.status(201).json({ id: user._id, email: user.email, role: user.role });
+  const user = await User.create({ ...req.body, role });
+  const token = generateToken(user);
+
+  res.status(201).json({
+    token,
+    user: { id: user._id, role: user.role, firstName: user.firstName, lastName: user.lastName },
+  });
 });
 
 const login = asyncHandler(async (req, res) => {
