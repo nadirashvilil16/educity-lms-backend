@@ -4,6 +4,7 @@ const Submission = require("../models/Submission");
 const Grade = require("../models/Grade");
 const Lecture = require("../models/Lecture");
 const Attendance = require("../models/Attendance");
+const Enrollment = require("../models/Enrollment");
 const asyncHandler = require("../utils/asyncHandler");
 const { getAttendanceRate, getCourseProgress } = require("../services/progress.service");
 const { resolveEnrollment, idOf } = require("../services/enrollment.service");
@@ -15,11 +16,34 @@ async function requireChild(req, res) {
   return child;
 }
 
+const listEnrollments = asyncHandler(async (req, res) => {
+  const child = await requireChild(req, res);
+  if (!child) return;
+
+  let enrollments = await Enrollment.find({ studentId: child._id }).populate("courseId groupId").sort("createdAt");
+  if (!enrollments.length) {
+    const legacy = await resolveEnrollment(child, null);
+    if (legacy) enrollments = [{ _id: "legacy", ...legacy }];
+  }
+
+  res.json(
+    enrollments.map((e) => ({
+      _id: e._id,
+      courseId: idOf(e.courseId),
+      courseName: e.courseId?.name || null,
+      groupId: idOf(e.groupId),
+      groupName: e.groupId?.name || null,
+    }))
+  );
+});
+
 const getDashboard = asyncHandler(async (req, res) => {
   const child = await requireChild(req, res);
   if (!child) return;
 
-  const enrollment = await resolveEnrollment(child, null);
+  const enrollment = await resolveEnrollment(child, req.query.groupId);
+  if (req.query.groupId && !enrollment) return res.status(403).json({ message: "ეს ჯგუფი შვილზე არ არის რეგისტრირებული" });
+
   const courseId = idOf(enrollment?.courseId);
   const groupId = idOf(enrollment?.groupId);
 
@@ -33,6 +57,7 @@ const getDashboard = asyncHandler(async (req, res) => {
   res.json({
     childName: `${child.firstName} ${child.lastName}`,
     courseId,
+    groupId,
     courseName: enrollment?.courseId?.name || null,
     groupName: enrollment?.groupId?.name || null,
     lectures,
@@ -46,14 +71,21 @@ const getAttendance = asyncHandler(async (req, res) => {
   const child = await requireChild(req, res);
   if (!child) return;
 
-  res.json(await Attendance.find({ studentId: child._id }).populate("lectureId"));
+  const enrollment = await resolveEnrollment(child, req.query.groupId);
+  if (req.query.groupId && !enrollment) return res.status(403).json({ message: "ეს ჯგუფი შვილზე არ არის რეგისტრირებული" });
+  const groupId = idOf(enrollment?.groupId);
+
+  const match = { studentId: child._id };
+  if (groupId) match.groupId = groupId;
+  res.json(await Attendance.find(match).populate("lectureId"));
 });
 
 const getAssignments = asyncHandler(async (req, res) => {
   const child = await requireChild(req, res);
   if (!child) return;
 
-  const enrollment = await resolveEnrollment(child, null);
+  const enrollment = await resolveEnrollment(child, req.query.groupId);
+  if (req.query.groupId && !enrollment) return res.status(403).json({ message: "ეს ჯგუფი შვილზე არ არის რეგისტრირებული" });
   const groupId = idOf(enrollment?.groupId);
 
   const assignments = groupId ? await Assignment.find({ groupId }).sort("dueDate") : [];
@@ -67,9 +99,16 @@ const getGrades = asyncHandler(async (req, res) => {
   const child = await requireChild(req, res);
   if (!child) return;
 
+  const enrollment = await resolveEnrollment(child, req.query.groupId);
+  if (req.query.groupId && !enrollment) return res.status(403).json({ message: "ეს ჯგუფი შვილზე არ არის რეგისტრირებული" });
+  const groupId = idOf(enrollment?.groupId);
+  const courseId = idOf(enrollment?.courseId);
+
+  const groupAssignmentIds = groupId ? (await Assignment.find({ groupId }).select("_id")).map((a) => a._id) : [];
+
   const [submissions, grades] = await Promise.all([
-    Submission.find({ studentId: child._id, status: { $ne: "pending" } }).populate("assignmentId"),
-    Grade.find({ studentId: child._id }),
+    Submission.find({ studentId: child._id, status: { $ne: "pending" }, assignmentId: { $in: groupAssignmentIds } }).populate("assignmentId"),
+    courseId ? Grade.find({ studentId: child._id, courseId }) : [],
   ]);
 
   const scores = [...submissions.map((s) => s.score), ...grades.map((g) => g.score)].filter((s) => s != null);
@@ -78,4 +117,4 @@ const getGrades = asyncHandler(async (req, res) => {
   res.json({ submissions, grades, average: Math.round(average * 100) / 100 });
 });
 
-module.exports = { getDashboard, getAttendance, getAssignments, getGrades };
+module.exports = { listEnrollments, getDashboard, getAttendance, getAssignments, getGrades };

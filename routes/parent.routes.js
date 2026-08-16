@@ -7,6 +7,7 @@ const router = express.Router();
 
 router.use(protect, authorize("parent"));
 
+router.get("/enrollments", ctrl.listEnrollments);
 router.get("/dashboard", ctrl.getDashboard);
 router.get("/attendance", ctrl.getAttendance);
 router.get("/assignments", ctrl.getAssignments);
