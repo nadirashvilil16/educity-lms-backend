@@ -67,6 +67,33 @@ const deleteStudent = asyncHandler(async (req, res) => {
   res.status(204).end();
 });
 
+// ---- parents ----
+
+const listParents = asyncHandler(async (req, res) => {
+  res.json(await User.find({ role: "parent" }).select("-password").populate("childId"));
+});
+
+// link/unlink a parent to a student: pass studentId to link, null/omit to unlink
+const linkParent = asyncHandler(async (req, res) => {
+  const { studentId } = req.body;
+  const parent = await User.findOne({ _id: req.params.id, role: "parent" });
+  if (!parent) return res.status(404).json({ message: "Parent not found" });
+
+  if (studentId) {
+    const student = await User.findOne({ _id: studentId, role: "student" });
+    if (!student) return res.status(404).json({ message: "Student not found" });
+    student.parentId = parent._id;
+    await student.save();
+  } else if (parent.childId) {
+    await User.updateOne({ _id: parent.childId, role: "student" }, { $unset: { parentId: 1 } });
+  }
+
+  parent.childId = studentId || undefined;
+  await parent.save();
+
+  res.json(await User.findById(parent._id).select("-password").populate("childId"));
+});
+
 // ---- teachers ----
 
 const listTeachers = asyncHandler(async (req, res) => {
@@ -121,6 +148,8 @@ module.exports = {
   createStudent,
   updateStudent,
   deleteStudent,
+  listParents,
+  linkParent,
   listTeachers,
   createTeacher,
   updateTeacher,

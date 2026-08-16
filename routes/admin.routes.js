@@ -15,6 +15,9 @@ router.post("/students", ctrl.createStudent);
 router.put("/students/:id", ctrl.updateStudent);
 router.delete("/students/:id", ctrl.deleteStudent);
 
+router.get("/parents", ctrl.listParents);
+router.put("/parents/:id/link", ctrl.linkParent);
+
 router.get("/teachers", ctrl.listTeachers);
 router.post("/teachers", ctrl.createTeacher);
 router.put("/teachers/:id", ctrl.updateTeacher);
