@@ -8,6 +8,7 @@ const submissionSchema = new mongoose.Schema(
     submittedAt: { type: Date, default: Date.now },
     status: { type: String, enum: ["pending", "accepted", "rejected"], default: "pending" },
     score: { type: Number, default: null }, // rejected -> auto 0, accepted -> teacher enters it
+    teacherComment: String,
   },
   { timestamps: true }
 );

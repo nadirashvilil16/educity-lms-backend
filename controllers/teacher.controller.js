@@ -104,6 +104,15 @@ const listAssignments = asyncHandler(async (req, res) => {
   res.json(await Assignment.find({ teacherId: req.user._id }).populate("groupId"));
 });
 
+// every not-yet-reviewed submission across all of the teacher's assignments
+const listPendingSubmissions = asyncHandler(async (req, res) => {
+  const assignments = await Assignment.find({ teacherId: req.user._id }).select("_id");
+  const submissions = await Submission.find({ status: "pending", assignmentId: { $in: assignments.map((a) => a._id) } })
+    .populate("studentId")
+    .populate({ path: "assignmentId", populate: { path: "groupId" } });
+  res.json(submissions);
+});
+
 const createAssignment = asyncHandler(async (req, res) => {
   const group = await Group.findOne({ _id: req.body.groupId, teacherId: req.user._id }).populate("studentIds");
   if (!group) return res.status(404).json({ message: "Group not found in your groups" });
@@ -129,7 +138,7 @@ const listSubmissions = asyncHandler(async (req, res) => {
 
 // accepted -> requires score in body; rejected -> auto score 0
 const gradeSubmission = asyncHandler(async (req, res) => {
-  const { status, score } = req.body;
+  const { status, score, comment } = req.body;
   const assignment = await Assignment.findOne({ _id: req.params.assignmentId, teacherId: req.user._id });
   if (!assignment) return res.status(404).json({ message: "Assignment not found in your groups" });
 
@@ -137,7 +146,7 @@ const gradeSubmission = asyncHandler(async (req, res) => {
 
   const submission = await Submission.findOneAndUpdate(
     { _id: req.params.submissionId, assignmentId: assignment._id },
-    { status, score: finalScore },
+    { status, score: finalScore, teacherComment: comment || undefined },
     { new: true }
   );
   if (!submission) return res.status(404).json({ message: "Submission not found" });
@@ -157,5 +166,6 @@ module.exports = {
   listAssignments,
   createAssignment,
   listSubmissions,
+  listPendingSubmissions,
   gradeSubmission,
 };
