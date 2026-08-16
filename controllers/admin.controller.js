@@ -89,7 +89,7 @@ function dayRange(dateStr) {
 // "missed" = the rest of the roster, whether or not a lecture was even held
 const getGroupsAttendanceOverview = asyncHandler(async (req, res) => {
   const { date, courseId, groupId, teacherId } = req.query;
-  const { start, end } = dayRange(date);
+  const { end } = dayRange(date); // upper bound: end of the selected day (default today)
 
   const match = {};
   if (courseId) match.courseId = courseId;
@@ -100,16 +100,16 @@ const getGroupsAttendanceOverview = asyncHandler(async (req, res) => {
 
   const overview = await Promise.all(
     groups.map(async (g) => {
-      const lectures = await Lecture.find({ groupId: g._id, date: { $gte: start, $lt: end } });
       const total = g.studentIds.length;
+      // the group's most recently held lecture on or before the selected date — not
+      // literally "held that exact day", since most groups don't meet every single day
+      const lastLecture = await Lecture.findOne({ groupId: g._id, date: { $lt: end } }).sort("-date");
+
       let attended = 0;
-      if (lectures.length) {
-        const presentStudentIds = await Attendance.distinct("studentId", {
-          lectureId: { $in: lectures.map((l) => l._id) },
-          status: "present",
-        });
-        attended = presentStudentIds.length;
+      if (lastLecture) {
+        attended = await Attendance.countDocuments({ lectureId: lastLecture._id, status: "present" });
       }
+
       return {
         _id: g._id,
         name: g.name,
@@ -120,7 +120,8 @@ const getGroupsAttendanceOverview = asyncHandler(async (req, res) => {
         total,
         attended,
         missed: total - attended,
-        hasLecture: lectures.length > 0,
+        hasLecture: !!lastLecture,
+        lastLectureDate: lastLecture?.date || null,
       };
     })
   );
