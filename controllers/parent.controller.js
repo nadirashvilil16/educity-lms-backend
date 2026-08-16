@@ -23,10 +23,11 @@ const getDashboard = asyncHandler(async (req, res) => {
   const courseId = idOf(enrollment?.courseId);
   const groupId = idOf(enrollment?.groupId);
 
-  const [attendance, progress, nextLecture] = await Promise.all([
+  const [attendance, progress, nextLecture, lectures] = await Promise.all([
     getAttendanceRate(child._id, groupId),
     getCourseProgress(child._id, courseId, groupId),
     groupId ? Lecture.findOne({ groupId, date: { $gte: new Date() } }).sort("date") : null,
+    groupId ? Lecture.find({ groupId }).sort("date") : [],
   ]);
 
   res.json({
@@ -34,6 +35,7 @@ const getDashboard = asyncHandler(async (req, res) => {
     courseId,
     courseName: enrollment?.courseId?.name || null,
     groupName: enrollment?.groupId?.name || null,
+    lectures,
     attendance,
     progress,
     nextLecture,
