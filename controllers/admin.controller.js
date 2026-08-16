@@ -261,18 +261,75 @@ const listTeachers = asyncHandler(async (req, res) => {
 });
 
 const createTeacher = asyncHandler(async (req, res) => {
-  const teacher = await User.create({ ...req.body, role: "teacher" });
+  const { age, ...rest } = req.body;
+  if (rest.birthDate) rest.age = calculateAge(rest.birthDate);
+  const teacher = await User.create({ ...rest, role: "teacher" });
   res.status(201).json(teacher);
 });
 
 const updateTeacher = asyncHandler(async (req, res) => {
-  const teacher = await User.findOneAndUpdate({ _id: req.params.id, role: "teacher" }, req.body, { new: true });
+  const { age, ...rest } = req.body;
+  if (rest.birthDate) rest.age = calculateAge(rest.birthDate);
+  const teacher = await User.findOneAndUpdate({ _id: req.params.id, role: "teacher" }, rest, { new: true });
   res.json(teacher);
 });
 
 const deleteTeacher = asyncHandler(async (req, res) => {
   await User.deleteOne({ _id: req.params.id, role: "teacher" });
+  await Group.updateMany({ teacherId: req.params.id }, { $unset: { teacherId: 1 } });
   res.status(204).end();
+});
+
+// full profile: personal info + assigned groups (with course + held-lecture counts)
+const getTeacherProfile = asyncHandler(async (req, res) => {
+  const teacher = await User.findOne({ _id: req.params.id, role: "teacher" }).select("-password");
+  if (!teacher) return res.status(404).json({ message: "Teacher not found" });
+
+  const groups = await Group.find({ teacherId: teacher._id }).populate("courseId studentIds");
+  const groupStats = await Promise.all(
+    groups.map(async (g) => ({
+      _id: g._id,
+      name: g.name,
+      courseId: idOf(g.courseId),
+      courseName: g.courseId?.name || null,
+      studentCount: g.studentIds.length,
+      heldLectures: await Lecture.countDocuments({ groupId: g._id, isCompleted: true }),
+    }))
+  );
+
+  const courseMap = new Map();
+  groupStats.forEach((g) => {
+    if (g.courseId && !courseMap.has(g.courseId)) courseMap.set(g.courseId, { _id: g.courseId, name: g.courseName });
+  });
+
+  res.json({
+    teacher,
+    groups: groupStats,
+    courses: [...courseMap.values()],
+    totalHeldLectures: groupStats.reduce((sum, g) => sum + g.heldLectures, 0),
+  });
+});
+
+// assign this teacher to an already-existing group (sets Group.teacherId)
+const assignTeacherGroup = asyncHandler(async (req, res) => {
+  const teacher = await User.findOne({ _id: req.params.id, role: "teacher" });
+  if (!teacher) return res.status(404).json({ message: "Teacher not found" });
+  if (!req.body.groupId) return res.status(400).json({ message: "groupId is required" });
+
+  const group = await Group.findByIdAndUpdate(req.body.groupId, { teacherId: teacher._id }, { new: true }).populate("courseId");
+  if (!group) return res.status(404).json({ message: "Group not found" });
+
+  res.status(201).json(group);
+});
+
+const removeTeacherGroup = asyncHandler(async (req, res) => {
+  const group = await Group.findOneAndUpdate(
+    { _id: req.params.groupId, teacherId: req.params.id },
+    { $unset: { teacherId: 1 } },
+    { new: true }
+  );
+  if (!group) return res.status(404).json({ message: "Group not found" });
+  res.json({ message: "Unassigned" });
 });
 
 // ---- courses ----
@@ -318,6 +375,9 @@ module.exports = {
   createTeacher,
   updateTeacher,
   deleteTeacher,
+  getTeacherProfile,
+  assignTeacherGroup,
+  removeTeacherGroup,
   listCourses,
   createCourse,
   updateCourse,

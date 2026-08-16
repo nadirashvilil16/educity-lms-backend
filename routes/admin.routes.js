@@ -24,8 +24,11 @@ router.put("/parents/:id/link", ctrl.linkParent);
 
 router.get("/teachers", ctrl.listTeachers);
 router.post("/teachers", ctrl.createTeacher);
+router.get("/teachers/:id", ctrl.getTeacherProfile);
 router.put("/teachers/:id", ctrl.updateTeacher);
 router.delete("/teachers/:id", ctrl.deleteTeacher);
+router.post("/teachers/:id/groups", ctrl.assignTeacherGroup);
+router.delete("/teachers/:id/groups/:groupId", ctrl.removeTeacherGroup);
 
 router.get("/courses", ctrl.listCourses);
 router.post("/courses", ctrl.createCourse);
