@@ -16,4 +16,9 @@ router.post("/assignments/:id/submit", upload.single("file"), ctrl.submitAssignm
 router.get("/attendance", ctrl.getAttendance);
 router.get("/grades", ctrl.getGrades);
 
+router.get("/tasks", ctrl.listTasks);
+router.post("/tasks", ctrl.createTask);
+router.patch("/tasks/:id", ctrl.updateTask);
+router.delete("/tasks/:id", ctrl.deleteTask);
+
 module.exports = router;

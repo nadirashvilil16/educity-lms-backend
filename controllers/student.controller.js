@@ -5,6 +5,7 @@ const Grade = require("../models/Grade");
 const Lecture = require("../models/Lecture");
 const Course = require("../models/Course");
 const Group = require("../models/Group");
+const Task = require("../models/Task");
 const asyncHandler = require("../utils/asyncHandler");
 const { getAttendanceRate, getCourseProgress } = require("../services/progress.service");
 
@@ -87,4 +88,41 @@ const getGrades = asyncHandler(async (req, res) => {
   res.json({ submissions, grades, average: Math.round(average * 100) / 100 });
 });
 
-module.exports = { getDashboard, updateProfile, listAssignments, submitAssignment, getAttendance, getGrades };
+const listTasks = asyncHandler(async (req, res) => {
+  res.json(await Task.find({ studentId: req.user._id }).sort("-createdAt"));
+});
+
+const createTask = asyncHandler(async (req, res) => {
+  const task = await Task.create({ studentId: req.user._id, title: req.body.title });
+  res.status(201).json(task);
+});
+
+const updateTask = asyncHandler(async (req, res) => {
+  const update = {};
+  if (typeof req.body.title === "string") update.title = req.body.title;
+  if (typeof req.body.completed === "boolean") update.completed = req.body.completed;
+  if (typeof req.body.starred === "boolean") update.starred = req.body.starred;
+
+  const task = await Task.findOneAndUpdate({ _id: req.params.id, studentId: req.user._id }, update, { new: true });
+  if (!task) return res.status(404).json({ message: "Task not found" });
+  res.json(task);
+});
+
+const deleteTask = asyncHandler(async (req, res) => {
+  const task = await Task.findOneAndDelete({ _id: req.params.id, studentId: req.user._id });
+  if (!task) return res.status(404).json({ message: "Task not found" });
+  res.json({ message: "Deleted" });
+});
+
+module.exports = {
+  getDashboard,
+  updateProfile,
+  listAssignments,
+  submitAssignment,
+  getAttendance,
+  getGrades,
+  listTasks,
+  createTask,
+  updateTask,
+  deleteTask,
+};
