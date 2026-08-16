@@ -15,15 +15,18 @@ const calculateAge = require("../utils/calculateAge");
 // ---- dashboard ----
 
 // a student counts as "problematic" if they've missed more than half of the
-// lectures held so far on their (first/default) course
+// lectures held so far on ANY of their courses (not just their first one)
 const PROBLEM_ATTENDANCE_THRESHOLD = 50;
 
 async function countProblematicStudents(students) {
   const flags = await Promise.all(
     students.map(async (student) => {
-      const enrollment = await resolveEnrollment(student, null);
-      const rate = await getAttendanceRate(student._id, idOf(enrollment?.groupId));
-      return rate.held > 0 && rate.percentage < PROBLEM_ATTENDANCE_THRESHOLD;
+      const enrollments = await Enrollment.find({ studentId: student._id, status: "active" });
+      const list = enrollments.length ? enrollments : [await resolveEnrollment(student, null)].filter(Boolean);
+      if (!list.length) return false;
+
+      const rates = await Promise.all(list.map((e) => getAttendanceRate(student._id, idOf(e.groupId))));
+      return rates.some((rate) => rate.held > 0 && rate.percentage < PROBLEM_ATTENDANCE_THRESHOLD);
     })
   );
   return flags.filter(Boolean).length;
