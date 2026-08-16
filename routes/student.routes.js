@@ -10,6 +10,7 @@ const router = express.Router();
 router.use(protect, authorize("student"));
 
 router.get("/dashboard", ctrl.getDashboard);
+router.patch("/profile", upload.single("avatar"), ctrl.updateProfile);
 router.get("/assignments", ctrl.listAssignments);
 router.post("/assignments/:id/submit", upload.single("file"), ctrl.submitAssignment);
 router.get("/attendance", ctrl.getAttendance);

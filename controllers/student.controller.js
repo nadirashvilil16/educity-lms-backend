@@ -1,16 +1,25 @@
+const User = require("../models/User");
 const Assignment = require("../models/Assignment");
 const Submission = require("../models/Submission");
 const Grade = require("../models/Grade");
 const Lecture = require("../models/Lecture");
+const Course = require("../models/Course");
+const Group = require("../models/Group");
 const asyncHandler = require("../utils/asyncHandler");
 const { getAttendanceRate, getCourseProgress } = require("../services/progress.service");
 
 const getDashboard = asyncHandler(async (req, res) => {
   const student = req.user;
-  const [attendance, progress, nextLecture] = await Promise.all([
+  const now = new Date();
+
+  const [attendance, progress, course, group, lectures, nextLecture, previousLecture] = await Promise.all([
     getAttendanceRate(student._id),
     getCourseProgress(student._id),
-    Lecture.findOne({ groupId: student.groupId, date: { $gte: new Date() } }).sort("date"),
+    student.courseId ? Course.findById(student.courseId).select("name") : null,
+    student.groupId ? Group.findById(student.groupId).select("name") : null,
+    student.groupId ? Lecture.find({ groupId: student.groupId }).sort("date") : [],
+    student.groupId ? Lecture.findOne({ groupId: student.groupId, date: { $gte: now } }).sort("date") : null,
+    student.groupId ? Lecture.findOne({ groupId: student.groupId, date: { $lt: now } }).sort("-date") : null,
   ]);
 
   res.json({
@@ -19,10 +28,24 @@ const getDashboard = asyncHandler(async (req, res) => {
     avatarUrl: student.avatarUrl,
     courseId: student.courseId,
     groupId: student.groupId,
+    courseName: course?.name || null,
+    groupName: group?.name || null,
     attendance,
     progress,
     nextLecture,
+    previousLecture,
+    lectures,
   });
+});
+
+const updateProfile = asyncHandler(async (req, res) => {
+  const update = {};
+  if (req.body.firstName) update.firstName = req.body.firstName;
+  if (req.body.lastName) update.lastName = req.body.lastName;
+  if (req.file) update.avatarUrl = `/uploads/${req.file.filename}`;
+
+  const student = await User.findByIdAndUpdate(req.user._id, update, { new: true });
+  res.json({ firstName: student.firstName, lastName: student.lastName, avatarUrl: student.avatarUrl });
 });
 
 const listAssignments = asyncHandler(async (req, res) => {
@@ -64,4 +87,4 @@ const getGrades = asyncHandler(async (req, res) => {
   res.json({ submissions, grades, average: Math.round(average * 100) / 100 });
 });
 
-module.exports = { getDashboard, listAssignments, submitAssignment, getAttendance, getGrades };
+module.exports = { getDashboard, updateProfile, listAssignments, submitAssignment, getAttendance, getGrades };
