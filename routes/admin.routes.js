@@ -9,7 +9,9 @@ router.use(protect, authorize("admin"));
 
 router.get("/dashboard", ctrl.getDashboard);
 router.get("/activity", ctrl.getRecentActivity);
-router.get("/attendance", ctrl.getAttendanceOverview);
+router.get("/attendance/groups", ctrl.getGroupsAttendanceOverview);
+router.get("/attendance/groups/:groupId/lectures", ctrl.getGroupLectures);
+router.get("/attendance/groups/:groupId/lectures/:lectureId", ctrl.getLectureDetail);
 
 router.get("/students", ctrl.listStudents);
 router.post("/students", ctrl.createStudent);

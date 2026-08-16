@@ -76,24 +76,111 @@ const getRecentActivity = asyncHandler(async (req, res) => {
   res.json(events.slice(0, 20));
 });
 
-const getAttendanceOverview = asyncHandler(async (req, res) => {
+function dayRange(dateStr) {
+  const start = dateStr ? new Date(dateStr) : new Date();
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+
+// level 1: every group matching the filters, with an attendance summary for one specific date
+// (defaults to today) — "attended" = students marked present in any lecture held that day,
+// "missed" = the rest of the roster, whether or not a lecture was even held
+const getGroupsAttendanceOverview = asyncHandler(async (req, res) => {
   const { date, courseId, groupId, teacherId } = req.query;
+  const { start, end } = dayRange(date);
+
   const match = {};
+  if (courseId) match.courseId = courseId;
+  if (groupId) match._id = groupId;
+  if (teacherId) match.teacherId = teacherId;
 
-  if (groupId) match.groupId = groupId;
-  if (date) {
-    const start = new Date(date);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    match.createdAt = { $gte: start, $lt: end };
-  }
+  const groups = await Group.find(match).populate("courseId teacherId studentIds");
 
-  let records = await Attendance.find(match).populate("studentId groupId");
-  if (courseId) records = records.filter((r) => String(r.groupId?.courseId) === courseId);
-  if (teacherId) records = records.filter((r) => String(r.groupId?.teacherId) === teacherId);
+  const overview = await Promise.all(
+    groups.map(async (g) => {
+      const lectures = await Lecture.find({ groupId: g._id, date: { $gte: start, $lt: end } });
+      const total = g.studentIds.length;
+      let attended = 0;
+      if (lectures.length) {
+        const presentStudentIds = await Attendance.distinct("studentId", {
+          lectureId: { $in: lectures.map((l) => l._id) },
+          status: "present",
+        });
+        attended = presentStudentIds.length;
+      }
+      return {
+        _id: g._id,
+        name: g.name,
+        courseId: idOf(g.courseId),
+        courseName: g.courseId?.name || null,
+        teacherId: idOf(g.teacherId),
+        teacherName: g.teacherId ? `${g.teacherId.firstName} ${g.teacherId.lastName}` : null,
+        total,
+        attended,
+        missed: total - attended,
+        hasLecture: lectures.length > 0,
+      };
+    })
+  );
 
-  res.json(records);
+  res.json(overview);
+});
+
+// level 2: every lecture (day) held for one group, each with its own attendance summary
+const getGroupLectures = asyncHandler(async (req, res) => {
+  const group = await Group.findById(req.params.groupId).populate("studentIds");
+  if (!group) return res.status(404).json({ message: "Group not found" });
+
+  const lectures = await Lecture.find({ groupId: group._id }).sort("-date");
+  const total = group.studentIds.length;
+
+  const withStats = await Promise.all(
+    lectures.map(async (l) => {
+      const attended = await Attendance.countDocuments({ lectureId: l._id, status: "present" });
+      return { _id: l._id, date: l.date, title: l.title, topic: l.topic, isCompleted: l.isCompleted, total, attended, missed: total - attended };
+    })
+  );
+
+  res.json({ group: { _id: group._id, name: group.name }, lectures: withStats });
+});
+
+// level 3: one lecture's full roster (present/absent per student) plus whatever
+// assignments the teacher gave that same day, with per-student submission status
+const getLectureDetail = asyncHandler(async (req, res) => {
+  const group = await Group.findOne({ _id: req.params.groupId }).populate("studentIds");
+  if (!group) return res.status(404).json({ message: "Group not found" });
+
+  const lecture = await Lecture.findOne({ _id: req.params.lectureId, groupId: group._id });
+  if (!lecture) return res.status(404).json({ message: "Lecture not found" });
+
+  const attendance = await Attendance.find({ lectureId: lecture._id });
+  const statusByStudent = new Map(attendance.map((a) => [String(a.studentId), a.status]));
+
+  const students = group.studentIds.map((s) => ({
+    student: { _id: s._id, firstName: s.firstName, lastName: s.lastName },
+    status: statusByStudent.get(String(s._id)) || null,
+  }));
+
+  const { start, end } = dayRange(lecture.date);
+  const assignments = await Assignment.find({ groupId: group._id, createdAt: { $gte: start, $lt: end } });
+  const submissions = await Submission.find({ assignmentId: { $in: assignments.map((a) => a._id) } });
+  const submissionKey = (assignmentId, studentId) => `${assignmentId}:${studentId}`;
+  const submissionMap = new Map(submissions.map((sub) => [submissionKey(sub.assignmentId, sub.studentId), sub]));
+
+  const assignmentsWithSubmissions = assignments.map((a) => ({
+    _id: a._id,
+    title: a.title,
+    description: a.description,
+    dueDate: a.dueDate,
+    submissions: group.studentIds.map((s) => {
+      const sub = submissionMap.get(submissionKey(String(a._id), String(s._id)));
+      return { student: { _id: s._id, firstName: s.firstName, lastName: s.lastName }, submitted: !!sub, submission: sub || null };
+    }),
+  }));
+
+  res.json({ lecture, students, assignments: assignmentsWithSubmissions });
 });
 
 // ---- students ----
@@ -364,7 +451,9 @@ const deleteGroup = asyncHandler(async (req, res) => {
 module.exports = {
   getDashboard,
   getRecentActivity,
-  getAttendanceOverview,
+  getGroupsAttendanceOverview,
+  getGroupLectures,
+  getLectureDetail,
   listStudents,
   createStudent,
   updateStudent,
