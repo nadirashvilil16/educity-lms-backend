@@ -5,11 +5,38 @@ const Assignment = require("../models/Assignment");
 const Submission = require("../models/Submission");
 const asyncHandler = require("../utils/asyncHandler");
 const { notify, notifyMany } = require("../services/notification.service");
+const { getAttendanceRate, getCourseProgress } = require("../services/progress.service");
 
 const getDashboard = asyncHandler(async (req, res) => {
   const groups = await Group.find({ teacherId: req.user._id }).populate("studentIds courseId");
-  const assignments = await Assignment.find({ teacherId: req.user._id, groupId: { $in: groups.map((g) => g._id) } });
-  res.json({ groups, assignments });
+  const groupIds = groups.map((g) => g._id);
+  const now = new Date();
+
+  const [assignments, lectures, nextLecture, previousLecture] = await Promise.all([
+    Assignment.find({ teacherId: req.user._id, groupId: { $in: groupIds } }).populate("groupId"),
+    Lecture.find({ groupId: { $in: groupIds } }).populate("groupId").sort("date"),
+    Lecture.findOne({ groupId: { $in: groupIds }, date: { $gte: now } }).populate("groupId").sort("date"),
+    Lecture.findOne({ groupId: { $in: groupIds }, date: { $lt: now } }).populate("groupId").sort("-date"),
+  ]);
+  const pendingGradingCount = await Submission.countDocuments({
+    status: "pending",
+    assignmentId: { $in: assignments.map((a) => a._id) },
+  });
+
+  res.json({
+    groups: groups.map((g) => ({
+      _id: g._id,
+      name: g.name,
+      schedule: g.schedule,
+      courseName: g.courseId?.name || null,
+      studentCount: g.studentIds.length,
+    })),
+    assignments,
+    lectures,
+    nextLecture,
+    previousLecture,
+    pendingGradingCount,
+  });
 });
 
 const listGroups = asyncHandler(async (req, res) => {
@@ -19,7 +46,19 @@ const listGroups = asyncHandler(async (req, res) => {
 const getGroupStudents = asyncHandler(async (req, res) => {
   const group = await Group.findOne({ _id: req.params.groupId, teacherId: req.user._id }).populate("studentIds");
   if (!group) return res.status(404).json({ message: "Group not found" });
-  res.json(group.studentIds);
+
+  const students = await Promise.all(
+    group.studentIds.map(async (student) => ({
+      _id: student._id,
+      firstName: student.firstName,
+      lastName: student.lastName,
+      avatarUrl: student.avatarUrl,
+      attendance: await getAttendanceRate(student._id),
+      progress: await getCourseProgress(student._id),
+    }))
+  );
+
+  res.json(students);
 });
 
 const listGroupLectures = asyncHandler(async (req, res) => {
