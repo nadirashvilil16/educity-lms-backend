@@ -57,10 +57,10 @@ const getDashboard = asyncHandler(async (req, res) => {
 // derived from existing collections' timestamps — no separate activity-log model
 const getRecentActivity = asyncHandler(async (req, res) => {
   const [newStudents, uploads, graded, absences] = await Promise.all([
-    User.find({ role: "student" }).sort("-createdAt").limit(10).select("firstName lastName createdAt"),
-    Submission.find().sort("-createdAt").limit(10).populate("studentId", "firstName lastName").populate("assignmentId", "title"),
-    Submission.find({ status: { $ne: "pending" } }).sort("-updatedAt").limit(10).populate("studentId", "firstName lastName").populate("assignmentId", "title"),
-    Attendance.find({ status: "absent" }).sort("-createdAt").limit(10).populate("studentId", "firstName lastName"),
+    User.find({ role: "student" }).sort("-createdAt").limit(30).select("firstName lastName createdAt"),
+    Submission.find().sort("-createdAt").limit(30).populate("studentId", "firstName lastName").populate("assignmentId", "title"),
+    Submission.find({ status: { $ne: "pending" } }).sort("-updatedAt").limit(30).populate("studentId", "firstName lastName").populate("assignmentId", "title"),
+    Attendance.find({ status: "absent" }).sort("-createdAt").limit(30).populate("studentId", "firstName lastName"),
   ]);
 
   const studentName = (u) => (u ? `${u.firstName} ${u.lastName}` : "სტუდენტი");
@@ -73,7 +73,7 @@ const getRecentActivity = asyncHandler(async (req, res) => {
   ];
 
   events.sort((a, b) => new Date(b.at) - new Date(a.at));
-  res.json(events.slice(0, 20));
+  res.json(events.slice(0, 60));
 });
 
 function dayRange(dateStr) {
@@ -133,7 +133,7 @@ const getGroupLectures = asyncHandler(async (req, res) => {
   const group = await Group.findById(req.params.groupId).populate("studentIds");
   if (!group) return res.status(404).json({ message: "Group not found" });
 
-  const lectures = await Lecture.find({ groupId: group._id }).sort("-date");
+  const lectures = await Lecture.find({ groupId: group._id });
   const total = group.studentIds.length;
 
   const withStats = await Promise.all(
@@ -142,6 +142,12 @@ const getGroupLectures = asyncHandler(async (req, res) => {
       return { _id: l._id, date: l.date, title: l.title, topic: l.topic, isCompleted: l.isCompleted, total, attended, missed: total - attended };
     })
   );
+
+  // not-yet-held lectures first (soonest upcoming first), then held ones (most recent first)
+  withStats.sort((a, b) => {
+    if (a.isCompleted !== b.isCompleted) return a.isCompleted ? 1 : -1;
+    return a.isCompleted ? new Date(b.date) - new Date(a.date) : new Date(a.date) - new Date(b.date);
+  });
 
   res.json({ group: { _id: group._id, name: group.name }, lectures: withStats });
 });
