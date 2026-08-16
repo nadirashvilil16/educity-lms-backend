@@ -3,42 +3,11 @@ const Assignment = require("../models/Assignment");
 const Submission = require("../models/Submission");
 const Grade = require("../models/Grade");
 const Lecture = require("../models/Lecture");
-const Course = require("../models/Course");
-const Group = require("../models/Group");
 const Task = require("../models/Task");
 const Enrollment = require("../models/Enrollment");
 const asyncHandler = require("../utils/asyncHandler");
 const { getAttendanceRate, getCourseProgress } = require("../services/progress.service");
-
-// a student can now be enrolled in more than one course; every endpoint that
-// used to read student.courseId/groupId directly resolves the relevant
-// enrollment instead (?groupId= to pick one, otherwise the first active one).
-// legacy students without any Enrollment doc fall back to their single
-// courseId/groupId fields so nothing breaks pre-migration.
-async function resolveEnrollment(student, requestedGroupId) {
-  if (requestedGroupId) {
-    return Enrollment.findOne({ studentId: student._id, groupId: requestedGroupId }).populate("courseId groupId");
-  }
-
-  const enrollment = await Enrollment.findOne({ studentId: student._id, status: "active" })
-    .sort("createdAt")
-    .populate("courseId groupId");
-  if (enrollment) return enrollment;
-
-  if (student.courseId && student.groupId) {
-    const [course, group] = await Promise.all([
-      Course.findById(student.courseId).select("name"),
-      Group.findById(student.groupId).select("name"),
-    ]);
-    if (course && group) return { courseId: course, groupId: group, startDate: student.startDate, status: student.status };
-  }
-
-  return null;
-}
-
-function idOf(value) {
-  return value?._id || value || null;
-}
+const { resolveEnrollment, idOf } = require("../services/enrollment.service");
 
 const listEnrollments = asyncHandler(async (req, res) => {
   let enrollments = await Enrollment.find({ studentId: req.user._id }).populate("courseId groupId").sort("createdAt");

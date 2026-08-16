@@ -6,6 +6,7 @@ const Lecture = require("../models/Lecture");
 const Attendance = require("../models/Attendance");
 const asyncHandler = require("../utils/asyncHandler");
 const { getAttendanceRate, getCourseProgress } = require("../services/progress.service");
+const { resolveEnrollment, idOf } = require("../services/enrollment.service");
 
 // every handler resolves the parent's child first — a parent can only ever see childId's data
 async function requireChild(req, res) {
@@ -18,15 +19,21 @@ const getDashboard = asyncHandler(async (req, res) => {
   const child = await requireChild(req, res);
   if (!child) return;
 
+  const enrollment = await resolveEnrollment(child, null);
+  const courseId = idOf(enrollment?.courseId);
+  const groupId = idOf(enrollment?.groupId);
+
   const [attendance, progress, nextLecture] = await Promise.all([
-    getAttendanceRate(child._id),
-    getCourseProgress(child._id),
-    Lecture.findOne({ groupId: child.groupId, date: { $gte: new Date() } }).sort("date"),
+    getAttendanceRate(child._id, groupId),
+    getCourseProgress(child._id, courseId, groupId),
+    groupId ? Lecture.findOne({ groupId, date: { $gte: new Date() } }).sort("date") : null,
   ]);
 
   res.json({
     childName: `${child.firstName} ${child.lastName}`,
-    courseId: child.courseId,
+    courseId,
+    courseName: enrollment?.courseId?.name || null,
+    groupName: enrollment?.groupId?.name || null,
     attendance,
     progress,
     nextLecture,
@@ -44,7 +51,10 @@ const getAssignments = asyncHandler(async (req, res) => {
   const child = await requireChild(req, res);
   if (!child) return;
 
-  const assignments = await Assignment.find({ groupId: child.groupId }).sort("dueDate");
+  const enrollment = await resolveEnrollment(child, null);
+  const groupId = idOf(enrollment?.groupId);
+
+  const assignments = groupId ? await Assignment.find({ groupId }).sort("dueDate") : [];
   const submissions = await Submission.find({ studentId: child._id });
   const bySubmission = new Map(submissions.map((s) => [String(s.assignmentId), s]));
 
