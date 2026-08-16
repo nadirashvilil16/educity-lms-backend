@@ -9,6 +9,7 @@ const router = express.Router();
 
 router.use(protect, authorize("student"));
 
+router.get("/enrollments", ctrl.listEnrollments);
 router.get("/dashboard", ctrl.getDashboard);
 router.patch("/profile", upload.single("avatar"), ctrl.updateProfile);
 router.get("/assignments", ctrl.listAssignments);
