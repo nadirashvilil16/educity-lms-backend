@@ -136,6 +136,28 @@ const listSubmissions = asyncHandler(async (req, res) => {
   res.json(await Submission.find({ assignmentId: assignment._id }).populate("studentId"));
 });
 
+// every student in the assignment's group, whether they submitted or not;
+// students who missed the deadline without submitting show as an auto-0 (not persisted)
+const getAssignmentRoster = asyncHandler(async (req, res) => {
+  const assignment = await Assignment.findOne({ _id: req.params.assignmentId, teacherId: req.user._id }).populate("groupId");
+  if (!assignment) return res.status(404).json({ message: "Assignment not found in your groups" });
+
+  const group = await Group.findById(assignment.groupId).populate("studentIds");
+  const submissions = await Submission.find({ assignmentId: assignment._id });
+  const byStudent = new Map(submissions.map((s) => [String(s.studentId), s]));
+  const isPastDue = assignment.dueDate < new Date();
+
+  const roster = group.studentIds.map((student) => {
+    const submission = byStudent.get(String(student._id));
+    return {
+      student: { _id: student._id, firstName: student.firstName, lastName: student.lastName },
+      submission: submission || (isPastDue ? { status: "rejected", score: 0, missed: true } : null),
+    };
+  });
+
+  res.json({ assignment, roster });
+});
+
 // accepted -> requires score in body; rejected -> auto score 0
 const gradeSubmission = asyncHandler(async (req, res) => {
   const { status, score, comment } = req.body;
@@ -167,5 +189,6 @@ module.exports = {
   createAssignment,
   listSubmissions,
   listPendingSubmissions,
+  getAssignmentRoster,
   gradeSubmission,
 };

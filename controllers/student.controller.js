@@ -60,6 +60,7 @@ const listAssignments = asyncHandler(async (req, res) => {
 const submitAssignment = asyncHandler(async (req, res) => {
   const assignment = await Assignment.findOne({ _id: req.params.id, groupId: req.user.groupId });
   if (!assignment) return res.status(404).json({ message: "Assignment not found" });
+  if (assignment.dueDate < new Date()) return res.status(400).json({ message: "ჩაბარების ვადა ამოწურულია" });
 
   const fileUrl = req.file ? `/uploads/${req.file.filename}` : req.body.fileUrl;
 

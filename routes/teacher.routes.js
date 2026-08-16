@@ -18,6 +18,7 @@ router.post("/attendance", ctrl.markAttendance);
 router.get("/assignments", ctrl.listAssignments);
 router.post("/assignments", ctrl.createAssignment);
 router.get("/submissions/pending", ctrl.listPendingSubmissions);
+router.get("/assignments/:assignmentId/roster", ctrl.getAssignmentRoster);
 router.get("/assignments/:assignmentId/submissions", ctrl.listSubmissions);
 router.put("/assignments/:assignmentId/submissions/:submissionId", ctrl.gradeSubmission);
 
