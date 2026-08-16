@@ -8,6 +8,7 @@ const router = express.Router();
 router.use(protect, authorize("admin"));
 
 router.get("/dashboard", ctrl.getDashboard);
+router.get("/activity", ctrl.getRecentActivity);
 router.get("/attendance", ctrl.getAttendanceOverview);
 
 router.get("/students", ctrl.listStudents);

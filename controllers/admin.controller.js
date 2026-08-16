@@ -3,13 +3,31 @@ const Course = require("../models/Course");
 const Group = require("../models/Group");
 const Attendance = require("../models/Attendance");
 const Lecture = require("../models/Lecture");
+const Submission = require("../models/Submission");
 const asyncHandler = require("../utils/asyncHandler");
+const { getAttendanceRate } = require("../services/progress.service");
+const { resolveEnrollment, idOf } = require("../services/enrollment.service");
 
 // ---- dashboard ----
 
+// a student counts as "problematic" if they've missed more than half of the
+// lectures held so far on their (first/default) course
+const PROBLEM_ATTENDANCE_THRESHOLD = 50;
+
+async function countProblematicStudents(students) {
+  const flags = await Promise.all(
+    students.map(async (student) => {
+      const enrollment = await resolveEnrollment(student, null);
+      const rate = await getAttendanceRate(student._id, idOf(enrollment?.groupId));
+      return rate.held > 0 && rate.percentage < PROBLEM_ATTENDANCE_THRESHOLD;
+    })
+  );
+  return flags.filter(Boolean).length;
+}
+
 const getDashboard = asyncHandler(async (req, res) => {
-  const [activeStudents, activeCourses, activeGroups] = await Promise.all([
-    User.countDocuments({ role: "student", status: "active" }),
+  const [students, activeCourses, activeGroups] = await Promise.all([
+    User.find({ role: "student", status: "active" }),
     Course.countDocuments(),
     Group.countDocuments(),
   ]);
@@ -19,11 +37,36 @@ const getDashboard = asyncHandler(async (req, res) => {
   const tomorrow = new Date(today);
   tomorrow.setDate(tomorrow.getDate() + 1);
 
-  const todayAttendance = await Attendance.find({ createdAt: { $gte: today, $lt: tomorrow } });
+  const [todayAttendance, problematicStudents] = await Promise.all([
+    Attendance.find({ createdAt: { $gte: today, $lt: tomorrow } }),
+    countProblematicStudents(students),
+  ]);
   const present = todayAttendance.filter((a) => a.status === "present").length;
   const todayAttendancePct = todayAttendance.length ? Math.round((present / todayAttendance.length) * 100) : 0;
 
-  res.json({ activeStudents, activeCourses, activeGroups, todayAttendancePct });
+  res.json({ activeStudents: students.length, activeCourses, activeGroups, todayAttendancePct, problematicStudents });
+});
+
+// derived from existing collections' timestamps — no separate activity-log model
+const getRecentActivity = asyncHandler(async (req, res) => {
+  const [newStudents, uploads, graded, absences] = await Promise.all([
+    User.find({ role: "student" }).sort("-createdAt").limit(10).select("firstName lastName createdAt"),
+    Submission.find().sort("-createdAt").limit(10).populate("studentId", "firstName lastName").populate("assignmentId", "title"),
+    Submission.find({ status: { $ne: "pending" } }).sort("-updatedAt").limit(10).populate("studentId", "firstName lastName").populate("assignmentId", "title"),
+    Attendance.find({ status: "absent" }).sort("-createdAt").limit(10).populate("studentId", "firstName lastName"),
+  ]);
+
+  const studentName = (u) => (u ? `${u.firstName} ${u.lastName}` : "სტუდენტი");
+
+  const events = [
+    ...newStudents.map((s) => ({ type: "new_student", message: `ახალი სტუდენტი დაემატა: ${studentName(s)}`, at: s.createdAt })),
+    ...uploads.map((s) => ({ type: "assignment_uploaded", message: `${studentName(s.studentId)} ატვირთა დავალება: ${s.assignmentId?.title || "დავალება"}`, at: s.createdAt })),
+    ...graded.map((s) => ({ type: "grade_added", message: `ლექტორმა შეაფასა დავალება: ${s.assignmentId?.title || "დავალება"} (${studentName(s.studentId)})`, at: s.updatedAt })),
+    ...absences.map((a) => ({ type: "absence", message: `დაფიქსირდა გაცდენა: ${studentName(a.studentId)}`, at: a.createdAt })),
+  ];
+
+  events.sort((a, b) => new Date(b.at) - new Date(a.at));
+  res.json(events.slice(0, 20));
 });
 
 const getAttendanceOverview = asyncHandler(async (req, res) => {
@@ -143,6 +186,7 @@ const deleteGroup = asyncHandler(async (req, res) => {
 
 module.exports = {
   getDashboard,
+  getRecentActivity,
   getAttendanceOverview,
   listStudents,
   createStudent,
