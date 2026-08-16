@@ -14,7 +14,10 @@ const notificationRoutes = require("./routes/notification.routes");
 
 const app = express();
 
-app.use(cors({ origin: process.env.CLIENT_ORIGIN, credentials: true }));
+// CLIENT_ORIGIN is a comma-separated list — the student/teacher/parent app and
+// the admin app run as separate frontends on separate ports/subdomains
+const allowedOrigins = (process.env.CLIENT_ORIGIN || "").split(",").map((o) => o.trim()).filter(Boolean);
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json());
 app.use(morgan("dev"));
 app.use("/uploads", express.static("uploads"));
