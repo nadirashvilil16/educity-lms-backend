@@ -4,9 +4,13 @@ const Group = require("../models/Group");
 const Attendance = require("../models/Attendance");
 const Lecture = require("../models/Lecture");
 const Submission = require("../models/Submission");
+const Assignment = require("../models/Assignment");
+const Grade = require("../models/Grade");
+const Enrollment = require("../models/Enrollment");
 const asyncHandler = require("../utils/asyncHandler");
-const { getAttendanceRate } = require("../services/progress.service");
+const { getAttendanceRate, getCourseProgress } = require("../services/progress.service");
 const { resolveEnrollment, idOf } = require("../services/enrollment.service");
+const calculateAge = require("../utils/calculateAge");
 
 // ---- dashboard ----
 
@@ -91,23 +95,136 @@ const getAttendanceOverview = asyncHandler(async (req, res) => {
 
 // ---- students ----
 
+// normalizes body.enrollments (or a single courseId/groupId pair) into a
+// clean [{courseId, groupId}] list, dropping anything incomplete
+function extractEnrollmentList(body) {
+  const { enrollments, courseId, groupId } = body;
+  if (Array.isArray(enrollments) && enrollments.length) {
+    return enrollments.filter((e) => e.courseId && e.groupId);
+  }
+  return courseId && groupId ? [{ courseId, groupId }] : [];
+}
+
+async function syncEnrollments(student, list) {
+  if (!list.length) return;
+  await Promise.all(
+    list.map((e) =>
+      Enrollment.updateOne(
+        { studentId: student._id, groupId: e.groupId },
+        { studentId: student._id, courseId: e.courseId, groupId: e.groupId, startDate: student.startDate, status: "active" },
+        { upsert: true }
+      )
+    )
+  );
+  await Group.updateMany({ _id: { $in: list.map((e) => e.groupId) } }, { $addToSet: { studentIds: student._id } });
+}
+
 const listStudents = asyncHandler(async (req, res) => {
-  res.json(await User.find({ role: "student" }).select("-password"));
+  const students = await User.find({ role: "student" }).select("-password");
+  const enrollments = await Enrollment.find({ studentId: { $in: students.map((s) => s._id) } }).populate("courseId groupId");
+  const byStudent = new Map();
+  enrollments.forEach((e) => {
+    const key = String(e.studentId);
+    if (!byStudent.has(key)) byStudent.set(key, []);
+    byStudent.get(key).push({ courseId: idOf(e.courseId), courseName: e.courseId?.name, groupId: idOf(e.groupId), groupName: e.groupId?.name });
+  });
+
+  res.json(students.map((s) => ({ ...s.toObject(), enrollments: byStudent.get(String(s._id)) || [] })));
 });
 
 const createStudent = asyncHandler(async (req, res) => {
-  const student = await User.create({ ...req.body, role: "student" });
+  const list = extractEnrollmentList(req.body);
+  const { enrollments, courseId, groupId, age, ...rest } = req.body;
+  if (rest.birthDate) rest.age = calculateAge(rest.birthDate);
+
+  const student = await User.create({ ...rest, role: "student", courseId: list[0]?.courseId, groupId: list[0]?.groupId });
+  await syncEnrollments(student, list);
+
   res.status(201).json(student);
 });
 
 const updateStudent = asyncHandler(async (req, res) => {
-  const student = await User.findOneAndUpdate({ _id: req.params.id, role: "student" }, req.body, { new: true });
+  const { enrollments, age, ...rest } = req.body;
+  if (rest.birthDate) rest.age = calculateAge(rest.birthDate);
+  const student = await User.findOneAndUpdate({ _id: req.params.id, role: "student" }, rest, { new: true });
+  if (!student) return res.status(404).json({ message: "Student not found" });
+
+  const list = extractEnrollmentList(req.body);
+  if (list.length) await syncEnrollments(student, list);
+
   res.json(student);
 });
 
 const deleteStudent = asyncHandler(async (req, res) => {
   await User.deleteOne({ _id: req.params.id, role: "student" });
+  await Enrollment.deleteMany({ studentId: req.params.id });
   res.status(204).end();
+});
+
+const addStudentEnrollment = asyncHandler(async (req, res) => {
+  const student = await User.findOne({ _id: req.params.id, role: "student" });
+  if (!student) return res.status(404).json({ message: "Student not found" });
+  if (!req.body.courseId || !req.body.groupId) return res.status(400).json({ message: "courseId and groupId are required" });
+
+  await syncEnrollments(student, [{ courseId: req.body.courseId, groupId: req.body.groupId }]);
+  res.status(201).json(await Enrollment.find({ studentId: student._id }).populate("courseId groupId"));
+});
+
+const removeStudentEnrollment = asyncHandler(async (req, res) => {
+  const enrollment = await Enrollment.findOneAndDelete({ _id: req.params.enrollmentId, studentId: req.params.id });
+  if (!enrollment) return res.status(404).json({ message: "Enrollment not found" });
+  await Group.updateOne({ _id: enrollment.groupId }, { $pull: { studentIds: req.params.id } });
+  res.json({ message: "Deleted" });
+});
+
+// full profile: personal + every enrollment (with per-course attendance/progress) + grades + assignments
+const getStudentProfile = asyncHandler(async (req, res) => {
+  const student = await User.findOne({ _id: req.params.id, role: "student" }).select("-password");
+  if (!student) return res.status(404).json({ message: "Student not found" });
+
+  let enrollments = await Enrollment.find({ studentId: student._id }).populate("courseId groupId");
+  if (!enrollments.length) {
+    const legacy = await resolveEnrollment(student, null);
+    if (legacy) enrollments = [{ _id: "legacy", ...legacy }];
+  }
+
+  const enrollmentStats = await Promise.all(
+    enrollments.map(async (e) => {
+      const courseId = idOf(e.courseId);
+      const groupId = idOf(e.groupId);
+      const [attendance, progress] = await Promise.all([
+        getAttendanceRate(student._id, groupId),
+        getCourseProgress(student._id, courseId, groupId),
+      ]);
+      return {
+        _id: e._id,
+        courseId,
+        courseName: e.courseId?.name || null,
+        groupId,
+        groupName: e.groupId?.name || null,
+        attendance,
+        progress,
+      };
+    })
+  );
+
+  const groupIds = enrollments.map((e) => idOf(e.groupId)).filter(Boolean);
+  const [assignments, submissions, grades] = await Promise.all([
+    Assignment.find({ groupId: { $in: groupIds } }).sort("dueDate"),
+    Submission.find({ studentId: student._id }).populate("assignmentId"),
+    Grade.find({ studentId: student._id }),
+  ]);
+  const bySubmission = new Map(submissions.map((s) => [String(s.assignmentId?._id || s.assignmentId), s]));
+  const scores = [...submissions.map((s) => s.score), ...grades.map((g) => g.score)].filter((s) => s != null);
+  const averageGrade = scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 100) / 100 : 0;
+
+  res.json({
+    student,
+    enrollments: enrollmentStats,
+    assignments: assignments.map((a) => ({ ...a.toObject(), submission: bySubmission.get(String(a._id)) || null })),
+    grades,
+    averageGrade,
+  });
 });
 
 // ---- parents ----
@@ -192,6 +309,9 @@ module.exports = {
   createStudent,
   updateStudent,
   deleteStudent,
+  addStudentEnrollment,
+  removeStudentEnrollment,
+  getStudentProfile,
   listParents,
   linkParent,
   listTeachers,

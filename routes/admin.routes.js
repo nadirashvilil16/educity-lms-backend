@@ -13,8 +13,11 @@ router.get("/attendance", ctrl.getAttendanceOverview);
 
 router.get("/students", ctrl.listStudents);
 router.post("/students", ctrl.createStudent);
+router.get("/students/:id", ctrl.getStudentProfile);
 router.put("/students/:id", ctrl.updateStudent);
 router.delete("/students/:id", ctrl.deleteStudent);
+router.post("/students/:id/enrollments", ctrl.addStudentEnrollment);
+router.delete("/students/:id/enrollments/:enrollmentId", ctrl.removeStudentEnrollment);
 
 router.get("/parents", ctrl.listParents);
 router.put("/parents/:id/link", ctrl.linkParent);

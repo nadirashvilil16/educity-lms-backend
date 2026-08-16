@@ -1,11 +1,13 @@
 const User = require("../models/User");
 const generateToken = require("../utils/generateToken");
 const asyncHandler = require("../utils/asyncHandler");
+const calculateAge = require("../utils/calculateAge");
 
 const pick = require("../utils/pickFields");
 
 const SELF_REGISTERABLE_ROLES = ["student", "teacher", "parent"];
 // public signup from the landing page — admin accounts are seeded separately (see scripts/seedAdmin.js)
+// age is derived from birthDate, not entered directly
 const REGISTER_FIELDS = {
   student: [
     "email",
@@ -13,7 +15,6 @@ const REGISTER_FIELDS = {
     "firstName",
     "lastName",
     "phone",
-    "age",
     "region",
     "birthDate",
   ],
@@ -49,6 +50,9 @@ const register = asyncHandler(async (req, res) => {
 
   const allowedFields = REGISTER_FIELDS[role];
   const safeData = pick(req.body, allowedFields);
+  if (role === "student" && safeData.birthDate) {
+    safeData.age = calculateAge(safeData.birthDate);
+  }
 
   const user = await User.create({ ...safeData, role });
   const token = generateToken(user);
